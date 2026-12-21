@@ -1,0 +1,15 @@
+# macOS / Swift / Xcode
+.DS_Store
+.build/
+build/
+.swiftpm/
+*.xcuserdata
+
+# Generated / downloaded local ML engines and weights (run ./scripts/setup_engines.sh)
+LipEngine/.venv/
+LipEngine/benchmarks/
+LipEngine/espnet/
+LipEngine/pipelines/
+LipEngine/__pycache__/
+**/__pycache__/
+*.pyc
