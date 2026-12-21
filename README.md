@@ -1,4 +1,4 @@
-# Hushnote (Subvox)
+# Hushnote
 
 A simple, private, on-device macOS app that turns **quiet whispers** and **silent lip movements** into text using only your Mac's built-in microphone and camera — no cloud, no account, and no extra wearables required.
 
