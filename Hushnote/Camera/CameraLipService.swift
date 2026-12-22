@@ -40,7 +40,7 @@ final class CameraLipService {
         let granted = await AVCaptureDevice.requestAccess(for: .video)
         guard granted else {
             permissionDenied = true
-            error = "Camera access is off. Allow Subvox in System Settings › Privacy & Security › Camera."
+            error = "Camera access is off. Allow Hushnote in System Settings › Privacy & Security › Camera."
             return
         }
 
@@ -99,7 +99,7 @@ final class CameraLipService {
         guard isRunning, !isRecording else { return }
         error = nil
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("subvox-lip-\(UUID().uuidString).mp4")
+            .appendingPathComponent("hushnote-lip-\(UUID().uuidString).mp4")
         coordinator.beginRecording(outputURL: url)
         isRecording = true
         recordedFrameCount = 0
@@ -141,7 +141,7 @@ final class CameraLipService {
             ?? AVCaptureDevice.default(for: .video)
         guard let camera else {
             throw NSError(
-                domain: "SubvoxCamera",
+                domain: "HushnoteCamera",
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "No Mac camera was found."]
             )
@@ -163,7 +163,7 @@ final class CameraLipService {
         let input = try AVCaptureDeviceInput(device: camera)
         guard session.canAddInput(input) else {
             throw NSError(
-                domain: "SubvoxCamera",
+                domain: "HushnoteCamera",
                 code: 2,
                 userInfo: [NSLocalizedDescriptionKey: "Could not connect to your Mac camera."]
             )
@@ -177,7 +177,7 @@ final class CameraLipService {
 
         guard session.canAddOutput(output) else {
             throw NSError(
-                domain: "SubvoxCamera",
+                domain: "HushnoteCamera",
                 code: 3,
                 userInfo: [NSLocalizedDescriptionKey: "Could not read video frames from your Mac camera."]
             )
@@ -242,8 +242,8 @@ struct CameraPreviewView: NSViewRepresentable {
 
 /// Serialized sample-buffer recorder and throttled Vision face/lip detector.
 private final class VideoCaptureCoordinator: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
-    let sessionQueue = DispatchQueue(label: "com.subvox.camera.session")
-    let videoQueue = DispatchQueue(label: "com.subvox.camera.video")
+    let sessionQueue = DispatchQueue(label: "com.hushnote.camera.session")
+    let videoQueue = DispatchQueue(label: "com.hushnote.camera.video")
 
     var onFaceState: ((Bool, Bool) -> Void)?
 

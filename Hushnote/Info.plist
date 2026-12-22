@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Subvox</string>
+	<string>Hushnote</string>
 	<key>CFBundleExecutable</key>
-	<string>Subvox</string>
+	<string>Hushnote</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.subvox.whisper</string>
+	<string>com.hushnote.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Subvox</string>
+	<string>Hushnote</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,11 +25,9 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Subvox uses your Mac camera privately on-device to read your lip movements when Silent Lips mode is selected.</string>
+	<string>Hushnote uses your Mac camera privately on-device to read your lip movements when Silent Lips mode is selected.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Subvox listens to your Mac microphone so you can whisper and turn it into text privately on-device.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Subvox transcribes your whispered speech privately on-device.</string>
+	<string>Hushnote listens to your Mac microphone so you can whisper and turn it into text privately on-device.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>

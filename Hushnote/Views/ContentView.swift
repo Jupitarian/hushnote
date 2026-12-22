@@ -15,6 +15,8 @@ struct ContentView: View {
             transcriptCard
             if let errorMessage = model.currentError {
                 errorBanner(errorMessage)
+            } else if model.mode == .whisper && model.autoPasteEnabled && !model.hotkey.isAccessibilityTrusted {
+                accessibilityBanner
             }
             controlDock
         }
@@ -28,7 +30,7 @@ struct ContentView: View {
     private func header(mode: Binding<AppModel.InputMode>) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Subvox")
+                Text("Hushnote")
                     .font(.system(size: 24, weight: .bold, design: .rounded))
                 Text(model.mode == .whisper ? "Whisper into your Mac" : "Move your lips — no sound needed")
                     .font(.subheadline)
@@ -66,7 +68,7 @@ struct ContentView: View {
                     HStack(spacing: 6) {
                         ProgressView()
                             .controlSize(.mini)
-                        Text("Loading Whisper…")
+                        Text(model.transcriber.engineLabel == "Parakeet TDT" ? "Loading Parakeet…" : "Loading Whisper…")
                     }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -383,6 +385,24 @@ struct ContentView: View {
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private var accessibilityBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "hand.raised.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            Text("Enable Accessibility once to hold Right ⌥ and auto-paste into any app.")
+                .font(.callout)
+                .foregroundStyle(.primary)
+            Spacer()
+            Button("Enable Auto-Paste") {
+                model.hotkey.requestAccessibilityPermission()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+    }
+
     // MARK: - Bottom Control Dock
 
     private var controlDock: some View {
@@ -435,7 +455,9 @@ struct ContentView: View {
                 }
             }
 
-            Text("Press Space to start or stop")
+            Text(model.mode == .whisper
+                 ? "Hold or tap Right ⌥ anywhere · or press Space here"
+                 : "Press Space to start or stop")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }

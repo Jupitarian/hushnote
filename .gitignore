@@ -7,6 +7,7 @@ build/
 
 # Generated / downloaded local ML engines and weights (run ./scripts/setup_engines.sh)
 LipEngine/.venv/
+LipEngine/.parakeet-venv/
 LipEngine/benchmarks/
 LipEngine/espnet/
 LipEngine/pipelines/

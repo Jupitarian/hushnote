@@ -78,7 +78,7 @@ uv pip install --python "$ROOT/.venv/bin/python" --only-binary av \
     "faster-whisper"
 
 # 4. Pre-download faster-whisper base.en anonymously so runtime works completely offline
-echo "==> Caching faster-whisper base.en model for offline Whisper mode..."
+echo "==> Caching faster-whisper base.en model for offline fallback..."
 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$ROOT/.venv/bin/python" -c '
 from huggingface_hub import snapshot_download
 from faster_whisper import WhisperModel
@@ -87,5 +87,23 @@ WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=4)
 print("Whisper base.en ready at:", path)
 '
 
+# 5. Create isolated Python 3.12 virtualenv for Parakeet TDT 0.6B v2 (MLX GPU)
+if [ ! -x "$ROOT/.parakeet-venv/bin/python" ]; then
+    echo "==> Creating Python 3.12 virtual environment at LipEngine/.parakeet-venv..."
+    uv venv --python 3.12 "$ROOT/.parakeet-venv"
+fi
+
+echo "==> Installing parakeet-mlx for ultra-instant English dictation..."
+uv pip install --python "$ROOT/.parakeet-venv/bin/python" parakeet-mlx
+
+echo "==> Caching mlx-community/parakeet-tdt-0.6b-v2 for offline dictation..."
+HF_HUB_DISABLE_IMPLICIT_TOKEN=1 "$ROOT/.parakeet-venv/bin/python" -c '
+from huggingface_hub import snapshot_download
+from parakeet_mlx import from_pretrained
+path = snapshot_download("mlx-community/parakeet-tdt-0.6b-v2", token=False)
+from_pretrained(path)
+print("Parakeet TDT 0.6B v2 ready at:", path)
+'
+
 echo "==> Engine setup complete!"
-echo "    Next step: ./scripts/build_app.sh && open \"build/Subvox.app\""
+echo "    Next step: ./scripts/build_app.sh && open \"build/Hushnote.app\""

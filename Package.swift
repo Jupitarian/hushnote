@@ -2,20 +2,27 @@
 import PackageDescription
 
 let package = Package(
-    name: "Subvox",
+    name: "Hushnote",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "Subvox", targets: ["Subvox"])
+        .executable(name: "Hushnote", targets: ["Hushnote"])
     ],
     targets: [
+        .target(
+            name: "HushnoteObjC",
+            path: "HushnoteObjC",
+            publicHeadersPath: "include"
+        ),
         .executableTarget(
-            name: "Subvox",
-            path: "Subvox",
+            name: "Hushnote",
+            dependencies: ["HushnoteObjC"],
+            path: "Hushnote",
             exclude: ["Info.plist"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("CoreAudio"),
                 .linkedFramework("CoreMedia"),

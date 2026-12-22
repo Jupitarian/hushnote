@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Bridges Subvox to the local on-device Auto-AVSR lip-reading worker (`LipEngine/lip_worker.py`).
+/// Bridges Hushnote to the local on-device Auto-AVSR lip-reading worker (`LipEngine/lip_worker.py`).
 @MainActor @Observable
 final class LipReadingEngine {
     enum State: Equatable {
@@ -30,11 +30,11 @@ final class LipReadingEngine {
         let fm = FileManager.default
         var candidates: [URL] = []
 
-        if let envPath = ProcessInfo.processInfo.environment["SUBVOX_LIP_ENGINE_DIR"], !envPath.isEmpty {
+        if let envPath = ProcessInfo.processInfo.environment["HUSHNOTE_LIP_ENGINE_DIR"], !envPath.isEmpty {
             candidates.append(URL(fileURLWithPath: envPath, isDirectory: true))
         }
 
-        // When running `build/Subvox.app`, climb two levels (`build/` -> workspace root) to reach `LipEngine/`.
+        // When running `build/Hushnote.app`, climb two levels (`build/` -> workspace root) to reach `LipEngine/`.
         let appParent = Bundle.main.bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()

@@ -1,6 +1,7 @@
 import Foundation
+import HushnoteObjC
 
-/// Command-line diagnostic & verification runner (`Subvox self-test`).
+/// Command-line diagnostic & verification runner (`Hushnote self-test`).
 enum CLIRunner {
     static func handleArgumentsIfNeeded() -> Bool {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -19,16 +20,16 @@ enum CLIRunner {
 
     private static func printHelp() {
         print("""
-        Subvox — Private Mac Mic Whisper & Silent Lip Reading
+        Hushnote — Private Mac Mic Whisper & Silent Lip Reading
 
         Usage:
-          Subvox              Launch native macOS GUI application
-          Subvox self-test    Run unit tests for Whisper DSP, AudioDevices, and LipReadingEngine
+          Hushnote              Launch native macOS GUI application
+          Hushnote self-test    Run unit tests for Whisper DSP, AudioDevices, and LipReadingEngine
         """)
     }
 
     static func runSelfTests() -> Bool {
-        print("=== Running Subvox Self-Tests ===")
+        print("=== Running Hushnote Self-Tests ===")
         var passed = 0
         var failed = 0
 
@@ -108,11 +109,21 @@ enum CLIRunner {
         let engineDir = LipReadingEngine.locateEngineDirectory()
         check("LipReadingEngine locates LipEngine/ (\(engineDir?.path ?? "nil"))", engineDir != nil)
 
-        // 6. Local Whisper worker, resampling, and WAV writer checks
+        // 6. Local Whisper & Parakeet workers, resampling, and WAV writer checks
         let whisperExists = engineDir.map {
             FileManager.default.fileExists(atPath: $0.appendingPathComponent("whisper_worker.py").path)
         } ?? false
         check("LipEngine/whisper_worker.py exists", whisperExists)
+
+        let parakeetWorkerExists = engineDir.map {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent("parakeet_worker.py").path)
+        } ?? false
+        check("LipEngine/parakeet_worker.py exists", parakeetWorkerExists)
+
+        let parakeetPyExists = engineDir.map {
+            FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent(".parakeet-venv/bin/python").path)
+        } ?? false
+        check("LipEngine/.parakeet-venv/bin/python executable", parakeetPyExists)
 
         let sine48k = (0..<4800).map { Float(sin(2.0 * Double.pi * 440.0 * Double($0) / 48_000.0)) }
         let down16k = sine48k.withUnsafeBufferPointer {
@@ -120,7 +131,7 @@ enum CLIRunner {
         }
         check("resampleTo16k produces 1600 samples from 4800 @ 48 kHz", down16k.count == 1600)
 
-        let tmpWav = FileManager.default.temporaryDirectory.appendingPathComponent("subvox-test-\(UUID().uuidString).wav")
+        let tmpWav = FileManager.default.temporaryDirectory.appendingPathComponent("hushnote-test-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: tmpWav) }
         var wavOk = false
         if (try? MicTranscriber.writeWav16kPCM16(samples: down16k, to: tmpWav)) != nil,
@@ -130,6 +141,21 @@ enum CLIRunner {
             wavOk = true
         }
         check("writeWav16kPCM16 writes valid RIFF/PCM16 header & payload", wavOk)
+
+        // 7. Objective-C exception catcher bridges NSException into NSError
+        var normalRan = false
+        var normalError: NSError?
+        let normalOk = HushnoteTryObjC({
+            normalRan = true
+        }, &normalError)
+        check("HushnoteTryObjC succeeds on normal block", normalOk && normalRan && normalError == nil)
+
+        var caughtError: NSError?
+        let caughtOk = HushnoteTryObjC({
+            NSException(name: .genericException, reason: "test-objc-exception", userInfo: nil).raise()
+        }, &caughtError)
+        let caughtDesc = caughtError?.localizedDescription ?? ""
+        check("HushnoteTryObjC catches NSException into NSError", !caughtOk && caughtDesc.contains("test-objc-exception"))
 
         print("=== Summary: \(passed) passed, \(failed) failed ===")
         return failed == 0

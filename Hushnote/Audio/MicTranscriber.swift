@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Continuous on-device speech-to-text powered by a persistent local `faster-whisper` (`base.en` int8)
-/// worker in `LipEngine/whisper_worker.py`. Works reliably for both quiet whispers and normal speech.
+/// Continuous on-device speech-to-text preferring **Parakeet TDT 0.6B v2** (`parakeet-mlx` on Apple Silicon GPU)
+/// and falling back automatically to `faster-whisper` (`base.en` int8) if Parakeet is not installed.
 @MainActor @Observable
 final class MicTranscriber {
     enum EngineState: Equatable {
@@ -19,11 +19,14 @@ final class MicTranscriber {
     }
 
     private(set) var engineState: EngineState = .idle
+    private(set) var engineLabel: String = "Parakeet TDT"
     private(set) var isRunning = false
     private(set) var committedText = ""
     private(set) var partialText = ""
     let isOnDevice = true
     private(set) var error: String?
+
+    var onCommittedSegment: ((String) -> Void)?
 
     var fullText: String {
         let base = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,17 +54,38 @@ final class MicTranscriber {
         }
 
         guard let engineDir = LipReadingEngine.locateEngineDirectory() else {
-            engineState = .unavailable("Whisper engine was not found in LipEngine/.")
+            engineState = .unavailable("Speech engine was not found in LipEngine/.")
             return
         }
-        let workerURL = engineDir.appendingPathComponent("whisper_worker.py")
-        guard FileManager.default.fileExists(atPath: workerURL.path) else {
-            engineState = .unavailable("whisper_worker.py was not found in LipEngine/.")
+
+        let fm = FileManager.default
+        let parakeetPython = engineDir.appendingPathComponent(".parakeet-venv/bin/python")
+        let parakeetWorker = engineDir.appendingPathComponent("parakeet_worker.py")
+        let whisperPython = engineDir.appendingPathComponent(".venv/bin/python")
+        let whisperWorker = engineDir.appendingPathComponent("whisper_worker.py")
+
+        let chosenPython: URL
+        let chosenWorker: URL
+        if fm.isExecutableFile(atPath: parakeetPython.path) && fm.fileExists(atPath: parakeetWorker.path) {
+            chosenPython = parakeetPython
+            chosenWorker = parakeetWorker
+            engineLabel = "Parakeet TDT"
+        } else if fm.isExecutableFile(atPath: whisperPython.path) && fm.fileExists(atPath: whisperWorker.path) {
+            chosenPython = whisperPython
+            chosenWorker = whisperWorker
+            engineLabel = "Whisper base.en"
+        } else {
+            engineState = .unavailable("No speech worker found in LipEngine/. Run ./scripts/setup_engines.sh.")
             return
         }
 
         engineState = .loading
-        let workerIO = WhisperWorkerIO(engineDir: engineDir)
+        let workerIO = WhisperWorkerIO(
+            engineDir: engineDir,
+            pythonURL: chosenPython,
+            workerURL: chosenWorker,
+            label: engineLabel
+        )
         workerIO.onStatus = { [weak self] state in
             Task { @MainActor in
                 guard let self, self.io === workerIO else { return }
@@ -90,17 +114,17 @@ final class MicTranscriber {
 
         warmUp()
 
-        // Wait up to 15 s if the local Whisper model is still warming up.
+        // Wait up to 15 s if the local model is still warming up.
         let deadline = Date().addingTimeInterval(15.0)
         while engineState == .loading && Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(80))
         }
 
         guard engineState == .ready, io != nil else {
             if case .unavailable(let msg) = engineState {
                 error = msg
             } else {
-                error = "Whisper model is still loading — please try again in a moment."
+                error = "\(engineLabel) is still loading — please try again in a moment."
             }
             return
         }
@@ -117,7 +141,7 @@ final class MicTranscriber {
 
         pollTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled, self.isRunning {
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled, self.isRunning else { break }
                 await self.pollBufferIfNeeded()
             }
@@ -126,6 +150,18 @@ final class MicTranscriber {
 
     func stop() {
         Task { await stopAndFlush() }
+    }
+
+    func cancelActiveCapture() {
+        guard isRunning else { return }
+        commitGeneration += 1
+        isRunning = false
+        pollTask?.cancel()
+        pollTask = nil
+        if let sinkID { sink?.remove(sinkID) }
+        sinkID = nil
+        buffer.clear()
+        partialText = ""
     }
 
     func stopAndFlush() async {
@@ -139,18 +175,20 @@ final class MicTranscriber {
         // Wait briefly for any active partial request so the final commit doesn't collide.
         let waitDeadline = Date().addingTimeInterval(5.0)
         while inFlight && Date() < waitDeadline {
-            try? await Task.sleep(for: .milliseconds(40))
+            try? await Task.sleep(for: .milliseconds(30))
         }
 
         let drained = buffer.drain()
         if drained.hasSpeech && drained.samples.count >= 4000 { // >= 0.25 s at 16 kHz
             if let text = await runTranscription(samples: drained.samples, partial: false), !text.isEmpty {
                 appendCommitted(text)
+                onCommittedSegment?(text)
             }
         } else {
             let trailing = partialText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trailing.isEmpty {
                 appendCommitted(trailing)
+                onCommittedSegment?(trailing)
             }
         }
         partialText = ""
@@ -178,7 +216,7 @@ final class MicTranscriber {
         guard snap.hasSpeech, !snap.samples.isEmpty else { return }
 
         let silenceDuration = now - snap.lastSpeechTime
-        let shouldCommit = silenceDuration >= 0.9 || snap.samples.count >= 160_000 // 10 s max chunk
+        let shouldCommit = silenceDuration >= 0.65 || snap.samples.count >= 160_000 // 10 s max chunk
 
         if shouldCommit {
             let drained = buffer.drain()
@@ -188,14 +226,15 @@ final class MicTranscriber {
                 guard gen == commitGeneration else { return }
                 if !text.isEmpty {
                     appendCommitted(text)
+                    onCommittedSegment?(text)
                 }
                 partialText = ""
             }
             return
         }
 
-        // Live partial preview while whispering (~every 1.2 s after at least 0.4 s buffered)
-        if snap.samples.count >= 6400 && (now - lastPartialTime) >= 1.2 {
+        // Ultra-responsive live partial preview (~every 450 ms after >= 0.25 s buffered)
+        if snap.samples.count >= 4000 && (now - lastPartialTime) >= 0.45 {
             lastPartialTime = now
             let gen = commitGeneration
             if let text = await runTranscription(samples: snap.samples, partial: true) {
@@ -211,7 +250,7 @@ final class MicTranscriber {
         defer { inFlight = false }
 
         let wavURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("subvox-whisper-\(UUID().uuidString).wav")
+            .appendingPathComponent("hushnote-whisper-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: wavURL) }
 
         do {
@@ -359,11 +398,14 @@ private final class UtteranceBuffer: @unchecked Sendable {
     }
 }
 
-/// Owns the persistent Python `whisper_worker.py` subprocess and line-buffered stdio pipes.
+/// Owns the persistent Python speech worker subprocess (`parakeet_worker.py` or `whisper_worker.py`).
 private final class WhisperWorkerIO: @unchecked Sendable {
     var onStatus: ((MicTranscriber.EngineState) -> Void)?
 
     private let engineDir: URL
+    private let pythonURL: URL
+    private let workerURL: URL
+    private let label: String
     private let lock = NSLock()
     private var process: Process?
     private var stdinHandle: FileHandle?
@@ -371,14 +413,15 @@ private final class WhisperWorkerIO: @unchecked Sendable {
     private var pendingContinuation: CheckedContinuation<Result<String, Error>, Never>?
     private var terminated = false
 
-    init(engineDir: URL) {
+    init(engineDir: URL, pythonURL: URL, workerURL: URL, label: String) {
         self.engineDir = engineDir
+        self.pythonURL = pythonURL
+        self.workerURL = workerURL
+        self.label = label
     }
 
     func launch() {
         let proc = Process()
-        let pythonURL = engineDir.appendingPathComponent(".venv/bin/python")
-        let workerURL = engineDir.appendingPathComponent("whisper_worker.py")
 
         proc.executableURL = pythonURL
         proc.arguments = ["-u", workerURL.path]
@@ -412,9 +455,9 @@ private final class WhisperWorkerIO: @unchecked Sendable {
                 self.pendingContinuation = nil
                 return (self.terminated, c)
             }
-            continuation?.resume(returning: .failure(MicTranscriber.WorkerError(message: "Whisper engine stopped unexpectedly.")))
+            continuation?.resume(returning: .failure(MicTranscriber.WorkerError(message: "\(self.label) stopped unexpectedly.")))
             if !wasTerminated {
-                self.onStatus?(.unavailable("Whisper engine stopped unexpectedly. Tap Start Whispering to retry."))
+                self.onStatus?(.unavailable("\(self.label) stopped unexpectedly. Tap Start Whispering to retry."))
             }
         }
 
@@ -425,7 +468,7 @@ private final class WhisperWorkerIO: @unchecked Sendable {
                 self.stdinHandle = inPipe.fileHandleForWriting
             }
         } catch {
-            onStatus?(.unavailable("Could not start Whisper engine: \(error.localizedDescription)"))
+            onStatus?(.unavailable("Could not start \(label): \(error.localizedDescription)"))
         }
     }
 

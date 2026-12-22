@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import Observation
+import HushnoteObjC
 
 /// Fans microphone buffers out to consumers on the audio render thread.
 final class AudioSink: @unchecked Sendable {
@@ -83,6 +84,7 @@ final class AudioService {
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var activeDeviceID: AudioDeviceID?
     @ObservationIgnored private var configObserver: NSObjectProtocol?
+    @ObservationIgnored private var autoRestartTimestamps: [TimeInterval] = []
 
     init() {
         refreshDevices()
@@ -101,7 +103,7 @@ final class AudioService {
         refreshDevices()
 
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            error = "Microphone access is off. Allow Subvox in System Settings › Privacy & Security › Microphone."
+            error = "Microphone access is off. Allow Hushnote in System Settings › Privacy & Security › Microphone."
             return
         }
 
@@ -119,7 +121,7 @@ final class AudioService {
             }
         }
 
-        let format = input.outputFormat(forBus: 0)
+        let format = input.inputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             error = "Selected microphone is unavailable."
             return
@@ -133,7 +135,26 @@ final class AudioService {
                 self?.barLevels = metrics.barLevels
             }
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(for: sink))
+        do {
+            try Self.catchObjC {
+                input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.tapBlock(for: sink))
+                engine.prepare()
+            }
+        } catch {
+            Self.removeTapSafely(from: input)
+            sink.setMetricsHandler(nil)
+            self.error = "Could not start microphone: \(error.localizedDescription)"
+            return
+        }
+
+        do {
+            try engine.start()
+        } catch {
+            Self.removeTapSafely(from: input)
+            sink.setMetricsHandler(nil)
+            self.error = error.localizedDescription
+            return
+        }
 
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
@@ -143,19 +164,6 @@ final class AudioService {
             Task { @MainActor in
                 self?.handleConfigurationChange()
             }
-        }
-
-        do {
-            engine.prepare()
-            try engine.start()
-        } catch {
-            if let configObserver {
-                NotificationCenter.default.removeObserver(configObserver)
-                self.configObserver = nil
-            }
-            input.removeTap(onBus: 0)
-            self.error = error.localizedDescription
-            return
         }
 
         self.engine = engine
@@ -170,7 +178,7 @@ final class AudioService {
             self.configObserver = nil
         }
         guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
+        Self.removeTapSafely(from: engine.inputNode)
         engine.stop()
         self.engine = nil
         self.activeDeviceID = nil
@@ -185,10 +193,43 @@ final class AudioService {
         refreshDevices()
         guard let engine, isRunning else { return }
         let deviceMissing = activeDeviceID.map { id in !devices.contains(where: { $0.id == id }) } ?? true
-        let format = engine.inputNode.outputFormat(forBus: 0)
-        if deviceMissing || !engine.isRunning || format.sampleRate <= 0 || format.channelCount == 0 {
+        if deviceMissing {
             stop()
             error = "Microphone disconnected."
+            return
+        }
+
+        let format = engine.inputNode.inputFormat(forBus: 0)
+        if !engine.isRunning || format.sampleRate <= 0 || format.channelCount == 0 {
+            let now = ProcessInfo.processInfo.systemUptime
+            autoRestartTimestamps = autoRestartTimestamps.filter { now - $0 < 5.0 }
+            guard autoRestartTimestamps.count < 2 else {
+                stop()
+                error = "Microphone stopped after audio route changed."
+                return
+            }
+            autoRestartTimestamps.append(now)
+            stop()
+            Task { @MainActor [weak self] in
+                await self?.start()
+            }
+        }
+    }
+
+    private static func catchObjC(_ block: () -> Void) throws {
+        var objcError: NSError?
+        guard HushnoteTryObjC(block, &objcError) else {
+            throw objcError ?? NSError(
+                domain: "com.hushnote.objc",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Unexpected Objective-C exception."]
+            )
+        }
+    }
+
+    private static func removeTapSafely(from input: AVAudioInputNode) {
+        try? catchObjC {
+            input.removeTap(onBus: 0)
         }
     }
 
